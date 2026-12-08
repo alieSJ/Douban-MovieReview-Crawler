@@ -1,73 +1,115 @@
-import jieba
-import jieba.analyse
-from wordcloud import WordCloud
-import matplotlib.pyplot as plt
+"""豆瓣短评分析，兼容旧版与当前的短评 JSON 字段。"""
+
+from functools import lru_cache
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+STOPWORDS = Path(__file__).resolve().parent / "data" / "stopwords.txt"
+
+
+def as_int(value):
+    try:
+        return int(str(value).replace(",", ""))
+    except (TypeError, ValueError):
+        return 0
+
+
+@lru_cache(maxsize=1)
+def chinese_font():
+    paths = [
+        Path("C:/Windows/Fonts/msyh.ttc"),
+        Path("C:/Windows/Fonts/simsun.ttc"),
+        Path("/System/Library/Fonts/PingFang.ttc"),
+        Path("/System/Library/Fonts/STHeiti Medium.ttc"),
+    ]
+    if shutil.which("fc-list"):
+        result = subprocess.run(
+            ["fc-list", ":lang=zh-cn", "-f", "%{file}\n"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        paths.extend(Path(line) for line in result.stdout.splitlines() if line)
+    return next((path for path in paths if path.is_file()), None)
+
 
 class MovieReviewStatistic:
-    def __init__(self, movie_name, comments_dict):
+    def __init__(self, movie_name, comments_dict, *, output_dir=None):
         self.movie_name = movie_name
         self.comments_dict = comments_dict
-        self.length = len(comments_dict)
-        self.stars_count = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0} # 初始化一个字典来存储每个星级的评论数量
-        # 读取文件中的停用词列表
-        with open('./data/stopwords.txt', 'r', encoding='utf-8') as file:
-            self.stopwords = set(file.read().splitlines())
-    
-    def stastic_star(self):
-        all_star = 0
-        all_val = 0
-
-        # 遍历comments_dict中的所有评论
-        for comment in self.comments_dict:
-            # 将星级转换为整数
-            stars = int(comment['stars'])
-            upvote = int(comment['upvote'])
-            if stars == 0:
-                continue
-            # 增加对应星级的计数
-            self.stars_count[stars] += 1
-            all_star += stars * upvote
-            all_val += 5 * upvote
-
-        # 打印每个星级的评论数量
-        for star in sorted(self.stars_count.keys()):
-            print(f"星级 {star} 的评论数量: {self.stars_count[star]}")
-            
-        star_avg = all_star / all_val
-        star_avg = star_avg * 5
-        print(f"点赞加权的平均星级: {star_avg:.2f}")
-
-    def statistic_comment(self):
-        # 初始化一个空列表来存储处理后的文本
-        processed_strings = []
-
-        # 预处理每个评论内容，并将其添加到processed_strings列表中
-        for comment in self.comments_dict:
-            # 提取关键词并用空格连接
-            keywords = ' '.join(jieba.analyse.extract_tags(comment['content'], topK=20, withWeight=False))
-            # 将处理后的文本添加到列表中
-            processed_strings.append(keywords)
-
-        # 将所有处理后的文本连接成一个单独的字符串
-        string = ' '.join(font for font in processed_strings if font not in self.stopwords)
-
-        # 创建词云对象，并生成词云
-        wc = WordCloud(
-            background_color='white',
-            width=1000,
-            height=800,
-            font_path = r'C:\Windows\Fonts\SIMSUN.TTC',  # 指定字体路径
-            stopwords=self.stopwords,
-            max_words=200  # 显示的最大词数
+        safe_name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", str(movie_name)).strip(" .")
+        self.output_dir = Path(output_dir) if output_dir is not None else Path("data") / (
+            safe_name or "untitled"
         )
+        self.stars_count = dict.fromkeys(range(1, 6), 0)
 
-        # 生成词云
-        wc.generate(string)
-        wc.to_file(f'./data/{self.movie_name}/wordcloud.png')  # 保存词云图片
+    def stastic_star(self):
+        """保留原项目调用方法，返回统计并打印到终端。"""
+        self.stars_count = dict.fromkeys(range(1, 6), 0)
+        total_votes = 0
+        weighted_total = 0
+        for comment in self.comments_dict:
+            stars = as_int(comment.get("rating", comment.get("stars")))
+            votes = max(0, as_int(comment.get("votes", comment.get("upvote"))))
+            if stars in self.stars_count:
+                self.stars_count[stars] += 1
+                total_votes += votes
+                weighted_total += stars * votes
 
-        # 使用matplotlib显示词云图
-        plt.figure(figsize=(10, 8))
-        plt.imshow(wc, interpolation='bilinear')
-        plt.axis('off')  # 不显示坐标轴
-        plt.show()
-        
+        weighted = weighted_total / total_votes if total_votes else None
+        print(f"{self.movie_name}（{len(self.comments_dict)} 条短评）")
+        for star, count in self.stars_count.items():
+            print(f"  {star} 星 {count} 条")
+        if weighted is None:
+            print("  点赞加权平均星级 无可加权的评分")
+        else:
+            print(f"  点赞加权平均星级 {weighted:.2f}")
+        return {
+            "comments": len(self.comments_dict),
+            "stars_count": self.stars_count,
+            "unrated": len(self.comments_dict) - sum(self.stars_count.values()),
+            "weighted_average": weighted,
+        }
+
+    def statistic_comment(self, *, font_path=None, show=False):
+        """生成中文词云并返回文件路径。没有可用文本时返回 None。"""
+        texts = [
+            comment["content"].strip() for comment in self.comments_dict
+            if isinstance(comment.get("content"), str) and comment["content"].strip()
+        ]
+        if not texts:
+            return None
+
+        import jieba.analyse
+        from wordcloud import WordCloud
+
+        stopwords = set(STOPWORDS.read_text(encoding="utf-8").splitlines())
+        keywords = [
+            word for text in texts for word in jieba.analyse.extract_tags(text, topK=20)
+            if word not in stopwords and any(char.isalpha() for char in word)
+        ]
+        if not keywords:
+            return None
+        font = Path(font_path).expanduser() if font_path else chinese_font()
+        if font is None or not font.is_file():
+            raise ValueError("找不到中文字体，请通过 --font 指定字体文件。")
+
+        cloud = WordCloud(
+            background_color="white", width=1000, height=800,
+            font_path=str(font), max_words=200, collocations=False, stopwords=set(),
+        ).generate(" ".join(keywords))
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        path = self.output_dir / "wordcloud.png"
+        cloud.to_file(str(path))
+
+        if show:
+            import matplotlib.pyplot as plt
+
+            plt.figure(figsize=(10, 8))
+            plt.imshow(cloud, interpolation="bilinear")
+            plt.axis("off")
+            plt.show()
+            plt.close()
+        return path

@@ -1,0 +1,10 @@
+__pycache__/
+.venv/
+cookie.txt
+*_cookie.txt
+/data/analysis/
+/data/douban/
+/data/imdb/
+/data/raw/
+/data/*.csv
+/asylum_scraper/data/
