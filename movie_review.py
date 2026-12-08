@@ -503,6 +503,10 @@ def main(argv=None):
                 log.error("豆瓣采集已停止：%s", exc)
                 failed = True
 
+        if failed and not rows:
+            log.error("采集失败，未获取任何条目，跳过汇总 CSV 写入。")
+            return 1
+
         save_csv(args.out / "movies_master.csv", rows, MASTER_FIELDS)
         if args.source in {"imdb", "all"} and args.max_reviews:
             save_csv(args.out / "imdb_reviews_all.csv", imdb_reviews, IMDB_REVIEW_FIELDS)
