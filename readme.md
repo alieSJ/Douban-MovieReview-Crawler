@@ -1,5 +1,7 @@
 # 电影评论采集与分析
 
+原始项目地址：https://github.com/king-wang123/Douban-MovieReview-Crawler.git
+
 项目入口是 `movie_review.py`。它可以按片名、豆瓣条目 ID 或链接、豆瓣片单采集豆瓣条目详情、短评和长评；也可以按 IMDb 作品 ID 或公司作品列表采集 IMDb 详情和用户评论。结果保存为 JSON 和 CSV，豆瓣短评还可生成星级统计与中文词云。
 
 ## 安装
